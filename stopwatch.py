@@ -11,6 +11,7 @@ import uuid
 SETTINGS_FILENAME = 'usersettings.ini'
 # The data (log) version. Increment when log format is modified or updated, and add migration code below.
 DATA_VER = 1
+
 """
 Version 1:
     Introduction of log data versioning. Log CSV now contains "Version:,N" metadata in first row, before DF
@@ -149,16 +150,30 @@ def ResetTimer():
     play_beep(sfx='reset', frequency=200)
 
 # Update a backup file for the log when writing. 'filepath' is for non-backup
-def UpdateBackup(filepath):
+# backup_name can set a manual name for the backup file. If not provided, uses same filename as what's copied
+# backup_suffix is the suffix appended to the backup file name (logname + backup_suffix). Default '_backup'
+# backup_prefix is similar to suffix, but a prefix before filepath. eg used for prepending a directory like 'backups'
+#TODO: backup needs to be used with more sophistication, rather than as the log is read. For example, when
+# writing or migrating/reformatting data.
+def UpdateBackup(filepath, backup_name=None, backup_prefix="", backup_suffix="_backup"):
     if not os.path.isfile(filepath):
         print(f"Skipping backup - no file at {filepath} to backup.")
         return
     import shutil
     path_split = filepath.rsplit('.', 1)
-    new_path = path_split[0] + '_backup.' + path_split[1]
+    # If backup_name is provided, use that instead of existing name.
+    # I think 'if backup_name' should be fine because we don't want empty strings either. 'is None' would be more explicit tho
+    # TODO: additional check that backup_name does not contain fille extention, or remove it if it does
+    new_path = backup_prefix + (backup_name if (backup_name and type(backup_name) is str) else path_split[0]) + backup_suffix + '.' + path_split[1]
     if DEBUG_LEVEL >= 1:
         print(f"Backing up {filepath} to {new_path}.")
-    shutil.copyfile(filepath, new_path)
+    try:
+        shutil.copyfile(filepath, new_path)
+    except Exception as e:
+        print("WARNING: THE BACKUP COULD NOT BE COMPLETED DUE TO AN ERROR:")
+        print(e)
+        print("Make sure that the directory being copied to exists!")
+
 
 
 # Write time to text file. No longer used since CSV implementation.
@@ -240,6 +255,8 @@ def LogTimeCSV():
     df = pd.concat([df, new_data])
     if currentTimer:
         df = df.drop(currentTimer) # Remove loaded time to prevent dupes. Done after append to prevent data loss if append fails
+    # Backup existing log
+    UpdateBackup(log_path_csv, backup_prefix="backups/", backup_suffix=datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
     with open(log_path_csv, 'w', newline='') as f: # Prepend log file with data version metadata
         f.write(f"Version:,{DATA_VER}\n")
         df.to_csv(f, index=False)
@@ -287,6 +304,7 @@ def MigrateLog(filepath):
     df = None
     if log_version == None:
         # No version defined, so clean it up.
+        UpdateBackup(filepath, backup_suffix="_pre-migration-to-V1")
         df = pd.read_csv(filepath)
         print(f"No log version detected. Attempting to validate it and assert Version 1.")
         # Make sure that all columns exist
